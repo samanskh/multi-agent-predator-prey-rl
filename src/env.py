@@ -1,280 +1,158 @@
-import numpy as np
 import random
-import copy
-from collections import defaultdict
 from enum import Enum
+
+from .agent import ACTION_COUNT
+
 
 class RewardScenario(Enum):
     COOPERATIVE = "Cooperative"
     SELFISH = "Selfish"
 
+
 class WallType(Enum):
     TORUS = "Torus"
     HARD = "Hard"
+
+
+MOVES = ((0, -1), (1, 0), (0, 1), (-1, 0), (0, 0))
+
+
 class GridWorld:
-    def __init__(self, size, max_steps, agents, is_local, is_random_prey, num_preys, step_reward,selfishOrCoop):
+    def __init__(
+        self, size, max_steps, agents, is_local, is_random_prey, num_preys, step_reward, selfishOrCoop,
+        *, walls=WallType.HARD, rng=None,
+    ):
         self.size = size
         self.max_steps = max_steps
-        self.num_agents = len(agents)
         self.agents = agents
         self.num_preys = num_preys
-        self.reset()
         self.is_local = is_local
-        self.rewardSenario = selfishOrCoop #Selfish
+        self.reward_scenario = selfishOrCoop
         self.WINNING_REWARD = 100
-        self.walls = WallType.HARD #Hard
+        self.walls = walls
         self.is_random_prey = is_random_prey
         self.step_reward = step_reward
-
-
+        self.rng = rng if rng is not None else random
+        self.reset()
 
     def reset(self):
-        self.preys = [
-        np.array([random.randint(0, self.size-1),
-                random.randint(0, self.size-1)])
-                for _ in range(self.num_preys)]
-        
+        for agent in self.agents:
+            agent.position = [self.rng.randrange(self.size), self.rng.randrange(self.size)]
+        self.preys = [[self.rng.randrange(self.size), self.rng.randrange(self.size)]
+                      for _ in range(self.num_preys)]
         self.steps = 0
+        self.captured = 0
         self.done = False
-        return None
+
+    def offset(self, start, end):
+        dx, dy = start[0] - end[0], start[1] - end[1]
+        if self.walls == WallType.TORUS:
+            half = self.size // 2
+            dx = (dx + half) % self.size - half
+            dy = (dy + half) % self.size - half
+        return dx, dy
+
+    def distance(self, start, end):
+        dx, dy = self.offset(start, end)
+        return abs(dx) + abs(dy)
+
+    def closest_prey_offset(self, agent_idx):
+        position = self.agents[agent_idx].position
+        if not self.preys:
+            return 0, 0
+        prey = min(self.preys, key=lambda prey: self.distance(position, prey))
+        return self.offset(position, prey)
 
     def get_local_state(self, agent_idx):
-        agent1 = self.agents[agent_idx]
-        closest_prey = None
-        closest_distance = float('inf')
-        for prey in self.preys:
-            if self.walls == WallType.TORUS:
-                dx = abs(prey[0] - agent1.position[0])
-                dy = abs(prey[1] - agent1.position[1])
-                dx = min(dx, self.size - dx)
-                dy = min(dy, self.size - dy)
-                distance = dx + dy
-            else:
-                distance = abs(prey[0] - agent1.position[0]) + abs(prey[1] - agent1.position[1])
-                
-            if distance < closest_distance:
-                closest_distance = distance
-                closest_prey = prey
+        position = self.agents[agent_idx].position
+        dx, dy = self.closest_prey_offset(agent_idx)
 
-        if not self.preys:
-            dx = 0
-            dy = 0
-        else:
-            if self.walls == WallType.TORUS:
-                dx = (agent1.position[0] - closest_prey[0]) % self.size
-                if dx > self.size // 2:
-                    dx -= self.size
-                dy = (agent1.position[1] - closest_prey[1]) % self.size
-                if dy > self.size // 2:
-                    dy -= self.size
-            else:
-                dx = agent1.position[0] - closest_prey[0]
-                dy = agent1.position[1] - closest_prey[1]
+        def bucket(value):
+            if abs(value) < 2:
+                return 0
+            scale = 1 if abs(value) < 4 else 2
+            return scale if value > 0 else -scale
 
-        if(dx == 0):
-            x_direction = 0
-        else:
-            x_direction = dx // abs(dx)
-        if(dy == 0):
-            y_direction = 0
-        else:
-            y_direction = dy // abs(dy) 
-
-        if(abs(dx) < 2):
-            dx = 0
-        elif(abs(dx) < 4):
-            dx = 1 * x_direction
-        else:
-            dx = 2 * x_direction
-
-        if(abs(dy) < 2):
-            dy = 0
-        elif(abs(dy) < 4):
-            dy = 1 * y_direction
-        else:
-            dy = 2 * y_direction
-        
-        same_row = 0
-        same_col = 0
-
-        # direction histogram: [up, right, down, left]
-        agent_dirs = [0, 0, 0, 0]
-
+        same_row, same_col = 0, 0
+        directions = [0, 0, 0, 0]
         for i, other in enumerate(self.agents):
             if i == agent_idx:
                 continue
+            other_dx, other_dy = self.offset(other.position, position)
+            same_row |= int(other_dy == 0)
+            same_col |= int(other_dx == 0)
+            if abs(other_dx) > abs(other_dy):
+                directions[1 if other_dx > 0 else 3] += 1
+            elif other_dy != 0:
+                directions[2 if other_dy > 0 else 0] += 1
 
-            dx_a = other.position[0] - agent1.position[0]
-            dy_a = other.position[1] - agent1.position[1]
+        direction = max(range(4), key=directions.__getitem__)
+        return bucket(dx), bucket(dy), same_row, same_col, direction
 
-            # Same row / column (ANY agent)
-            if dx_a == 0:
-                same_row = 1
-            if dy_a == 0:
-                same_col = 1
-
-            # Approximate direction
-            if abs(dx_a) > abs(dy_a):
-                if dx_a > 0:
-                    agent_dirs[1] += 1  # right
-                else:
-                    agent_dirs[3] += 1  # left
-            else:
-                if dy_a > 0:
-                    agent_dirs[2] += 1  # down
-                else:
-                    agent_dirs[0] += 1  # up
-        
-        direction = np.argmax(agent_dirs)
-
-        return(dx, dy, same_row, same_col, direction)
-    def get_state(self, agent_idx): 
-        if (self.is_local):
+    def get_state(self, agent_idx):
+        if self.is_local:
             return self.get_local_state(agent_idx)
-        else:
-            state = []
-            for agent in self.agents:
-                state.extend(agent.position)
-            for prey in self.preys:##
-                state.extend(prey)
-            return tuple(state)
 
-
+        positions = [agent.position for agent in self.agents] + self.preys
+        if self.num_preys > 1:
+            positions += [(-1, -1)] * self.captured
+        return tuple(coordinate for position in positions for coordinate in position)
 
     def move(self, pos, action):
-        x, y = pos
-        nx, ny = x, y   # proposed next position
-
-        if action == 0:      # UP
-            ny -= 1
-        elif action == 1:    # RIGHT
-            nx += 1
-        elif action == 2:    # DOWN
-            ny += 1
-        elif action == 3:    # LEFT
-            nx -= 1
-        elif action == 4:    # STAY
-            pass
-
+        dx, dy = MOVES[action]
+        x, y = pos[0] + dx, pos[1] + dy
         if self.walls == WallType.TORUS:
-            nx %= self.size
-            ny %= self.size
-        else:  # Hard walls
-            if not (0 <= nx < self.size and 0 <= ny < self.size):
-                nx, ny = x, y  # cancel move
+            return [x % self.size, y % self.size]
+        if 0 <= x < self.size and 0 <= y < self.size:
+            return [x, y]
+        return list(pos)
 
-        return [nx, ny]
-    
     def prey_move(self, prey):
-        if (self.is_random_prey):
-            return random.randint(0, 4)
-        others = [a for i, a in enumerate(self.agents)]
-        nearest_agent = None
-        if self.walls == WallType.HARD:
-            nearest_agent = min(
-            others,
-            key=lambda a: abs(a.position[0] - prey[0]) +
-                        abs(a.position[1] - prey[1])
-            ) 
-        else: # torus
-            nearest_agent = min(
-                others,
-                key=lambda a: (
-                    min(abs(a.position[0] - prey[0]), self.size - abs(a.position[0] - prey[0])) +
-                    min(abs(a.position[1] - prey[1]), self.size - abs(a.position[1] - prey[1]))
-                )
-            )
+        if self.is_random_prey:
+            return self.rng.randrange(ACTION_COUNT)
 
-        
-        # print("nearest: ",nearest_agent.position)
-        dx = prey[0] - nearest_agent.position[0]
-        dy = prey[1] - nearest_agent.position[1]
-        if self.walls == WallType.TORUS:
-            if abs(dx) > self.size // 2:
-                dx -= np.sign(dx) * self.size
-            if abs(dy) > self.size // 2:
-                dy -= np.sign(dy) * self.size
+        nearest = min(self.agents, key=lambda agent: self.distance(agent.position, prey))
+        distances = [self.distance(self.move(prey, action), nearest.position) for action in range(ACTION_COUNT)]
+        best = max(distances)
+        return self.rng.choice([action for action, distance in enumerate(distances) if distance == best])
 
-        if (abs(dx) < abs(dy)):
-            if dx > 0:
-                return 1
-            else:
-                return 3
-        else:
-            if dy > 0:
-                return 2
-            else:
-                return 0
-
-    def step(self):
+    def step(self, *, learn=True):
+        selfish = self.reward_scenario == RewardScenario.SELFISH
         if self.done:
-            return  0, True
-        # print("prey position: ", self.prey)
+            return ([0] * len(self.agents) if selfish else 0), True
+
+        states = [self.closest_prey_offset(i) if agent.greedy_baseline else self.get_state(i)
+                  for i, agent in enumerate(self.agents)]
+        actions = [agent.choose_action(state) for agent, state in zip(self.agents, states)]
+
         self.steps += 1
-        reward = self.step_reward  # negative reward per step
-        if self.rewardSenario == RewardScenario.SELFISH:
-            rewards = [self.step_reward for _ in range(len(self.agents))]
+        self.preys = [self.move(prey, self.prey_move(prey)) for prey in self.preys]
+        for agent, action in zip(self.agents, actions):
+            agent.position = self.move(agent.position, action)
 
-        states = []
-        actions = []
+        survivors = []
+        captures_by_agent = [0] * len(self.agents)
+        for prey in self.preys:
+            winners = [i for i, agent in enumerate(self.agents) if agent.position == prey]
+            if winners:
+                self.captured += 1
+                for i in winners:
+                    captures_by_agent[i] += 1
+            else:
+                survivors.append(prey)
 
-        for i, agent in enumerate(self.agents):
-            state = self.get_state(i)
-            action = agent.choose_action(state)
-            states.append(state)
-            actions.append(action)
+        captures_this_step = len(self.preys) - len(survivors)
+        self.preys = survivors
+        self.done = not self.preys or self.steps >= self.max_steps
 
-        for i in range(len(self.preys)):
-            action = self.prey_move(self.preys[i])
-            self.preys[i] = self.move(self.preys[i], action)
-
-        for i in range(len(self.agents)):
-            self.agents[i].position = self.move(
-                self.agents[i].position,
-                actions[i]
-            )
-
-        winners = set()
-        captured_preys = []
-
-        for i, agent in enumerate(self.agents):
-            for prey in self.preys:
-                if np.array_equal(agent.position, prey):
-                    winners.add(i)
-                    captured_preys.append(prey)
-    
-        self.preys = [
-            prey for prey in self.preys
-            if not any(np.array_equal(prey, cp) for cp in captured_preys)
-        ]
-
-        if len(self.preys) == 0:
-            self.done = True
-
-
-        if self.rewardSenario == RewardScenario.COOPERATIVE:
-            reward += len(captured_preys) * self.WINNING_REWARD
-            for j in range(len(self.agents)):
-                next_state = self.get_state(j) 
-                self.agents[j].update(states[j], actions[j], reward, next_state)
-        elif self.rewardSenario == RewardScenario.SELFISH:
-            for j in range(len(self.agents)):
-                next_state = self.get_state(j) 
-                if j in winners:
-                    count = sum(
-                        1 for prey in captured_preys
-                        if np.array_equal(self.agents[j].position, prey)
-                    )    
-                    rewards[j] +=  count * self.WINNING_REWARD         
-                self.agents[j].update(states[j], actions[j], rewards[j], next_state)                    
-                # else:
-                #     self.agents[j].update(states[j], actions[j], reward, next_state) 
-
-
-        if self.steps >= self.max_steps:
-            self.done = True
-
-        if self.rewardSenario == RewardScenario.SELFISH:
-            return rewards, self.done   # rewards = list per agent
+        if selfish:
+            rewards = [self.step_reward + count * self.WINNING_REWARD for count in captures_by_agent]
         else:
-            return reward, self.done
+            rewards = [self.step_reward + captures_this_step * self.WINNING_REWARD] * len(self.agents)
+
+        if learn:
+            for i, agent in enumerate(self.agents):
+                next_state = None if self.done else self.get_state(i)
+                agent.update(states[i], actions[i], rewards[i], next_state)
+
+        return (rewards if selfish else rewards[0]), self.done

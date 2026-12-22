@@ -1,89 +1,50 @@
-# Multi-Agent Predator-Prey RL (Q-Learning, Cooperation Analysis)
-A multi-agent reinforcement learning project where multiple predator agents learn to capture prey in a gridworld using independent Q-learning.
-The project explores cooperation vs selfish behavior, non-stationary environments, and how design choices affect emergent strategies.
+# Multi-Agent Predator–Prey RL
 
-## Key Concepts
-- Multi-Agent Reinforcement Learning (MARL)
-- Independent Q-Learning
-- Non-Stationary Environments
-- Emergent Cooperative Behavior
-- Reward Design & Exploration Strategies
+A Python gridworld experiment that compares independent tabular Q-learning with random and greedy predator policies. Change the reward scheme, observation representation, boundary type, and prey policy to see how they affect capture performance.
 
-## Features
-Environment
-  - Configurable grid size
-  - Multiple predators and multiple prey
-  - Two boundary types:
-    - Wall (blocked edges)
-    - Torus (wrap-around world)
-  - Prey behaviors:
-    - Random movement
-    - Escape from nearest predator
+## Quick start
 
-Learning
-- Independent Q-table per agent
-- Epsilon-greedy action selection
-- Configurable exploration:
-  - Fixed epsilon
-  - Decaying epsilon (decay_value)
-- Customizable reward design:
-  - step_reward (time penalty)
-  - Capture reward
+From the repository root, use Python 3.11 or 3.12:
 
-Scenarios & Experiments
-- Cooperative vs Selfish rewards
-- Varying:
-  - Grid size
-  - Number of agents
-  - Number of prey
-  - Max steps per episode
-  - Training episodes (num_training_episodes)
-  - Test episodes (num_test_episodes)
-- Prey type:
-  - Random vs escaping
-- State representation:
-  - Local (is_local)
-  - Global
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m src.experiment --seed 42
+```
 
-Baselines
-- Random policy
-- Greedy baseline (greedy_baseline)
+The default comparison trains the Q-learning policy for 300 episodes, then evaluates all three policies on the same initial conditions with exploration disabled for the learned policy. Training and evaluation use separate random streams. Each evaluation episode starts with newly sampled positions, and Q-tables stay fixed.
 
-Persistence
-- Save and load trained models:
-  - qtables.npz
+![Bar charts comparing capture rate and steps to capture for the three policies](docs/policy-comparison.png)
 
-## Evaluation Metrics
-- Success Rate (capture rate)
-- Average Steps to Capture
-- Average Reward
-- Stability across multiple runs
+For this seed and configuration, Q-learning captured the prey in **98 of 100** episodes, compared with **79** for random movement and **100** for the greedy baseline. The greedy policy uses the exact direction to the nearest prey, while the default learner uses a coarser observation. These numbers describe one configuration and seed.
 
-## Experiments
-The project includes multiple experiments analyzing:
+To try a selfish reward, wrapping boundaries, and escaping prey:
 
-- Effect of cooperation vs selfish reward design
-- Impact of number of agents on performance
-- Influence of environment size on learning speed
-- Difficulty changes with smarter prey behavior
-- Exploration strategy (epsilon decay vs fixed)
+```powershell
+.\.venv\Scripts\python.exe -m src.experiment --seed 42 --walls torus --prey-policy escape --reward selfish
+```
 
-## How to Run
-Run experiments (Notebook)
-notebooks/experiments.ipynb
+Use `--help` for grid size, predator and prey counts, local or global observations, training duration, and other settings.
 
-## Project Structure
-.
-├── src/              # Core logic (environment, agent)
-├── notebooks/        # Experiments and visualization
-├── qtables/          # Saved Q-tables
-├── README.md
+## How it works
 
-## Highlights
-- Designed a scalable state representation to control Q-table size
-- Handled non-stationarity in a multi-agent setting
-- Demonstrated emergent cooperation without explicit communication
-- Compared learned policies with baseline strategies
+- Each predator has its own sparse Q-table and learns with epsilon-greedy exploration. Local observations use the nearest prey and coarse information about teammates. Global observations include all positions. The number of possible global observations still grows quickly with grid size and the number of entities.
+- Predators earn a shared capture reward in cooperative mode. In selfish mode, each predator occupying a captured prey's cell receives its own reward. Capture rate counts an episode only when all prey are caught before or on the final step. Mean steps to capture uses successful episodes, and return is averaged per predator.
+- Hard walls block movement at the edge. A torus wraps coordinates. Prey can move randomly or choose a step that increases its distance from the nearest predator.
+
+## Notebook and tests
+
+The [experiment notebook](notebooks%28experiments%29/experiments.ipynb) contains scenario comparisons, a visitation heatmap, and a sample rollout animation. To launch it:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-notebook.txt
+.\.venv\Scripts\python.exe -m notebook "notebooks(experiments)/experiments.ipynb"
+```
+
+Run the regression tests with `.\.venv\Scripts\python.exe -m unittest discover -s tests`.
+
+The [original Q-table snapshots](qtables) are historical artifacts from the earlier experiment code. The current CLI and notebook train fresh policies without loading those files.
 
 ## Author
+
 Saman Khajeamiri
